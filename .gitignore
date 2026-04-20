@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+
+# Ollama (large binaries — install separately)
+ollama/
+
+# Output files
+output/
+
+# Logs
+server.log
+*.log
+
+# Temp / secrets
+.env
+*.env
+.env.local
+
+# OS
+.DS_Store
+Thumbs.db

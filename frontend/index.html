@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SmartResume Engine</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<header class="app-header">
+  <div class="header-inner">
+    <div class="logo">
+      <span class="logo-mark">SR</span>
+      <div>
+        <h1>SmartResume Engine</h1>
+        <p>AI-powered · runs locally · no hallucinations</p>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main class="app-main">
+
+  <!-- ── INPUT ─────────────────────────────────────────────── -->
+  <section id="input-section">
+
+    <div class="card" id="upload-card">
+      <div class="card-label">Step 1 — Your Resume</div>
+      <div id="drop-zone" class="drop-zone">
+        <input type="file" id="resume-file" accept=".pdf,.docx,.txt">
+        <div class="drop-icon">📄</div>
+        <p class="drop-main">Drop your resume here</p>
+        <p class="drop-sub">or <button class="link-btn" onclick="document.getElementById('resume-file').click()">browse files</button></p>
+        <p class="drop-types">.pdf &nbsp;·&nbsp; .docx &nbsp;·&nbsp; .txt</p>
+      </div>
+      <div id="file-badge" class="file-badge hidden">
+        <span class="file-badge-icon">📎</span>
+        <span id="file-badge-name"></span>
+        <button class="file-badge-remove" onclick="clearFile()">✕</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">Step 2 — Job Description</div>
+      <textarea id="jd-input" class="jd-textarea"
+        placeholder="Paste the full job description here…&#10;&#10;Include requirements, responsibilities and any skills mentioned. The more detail, the better the tailoring."></textarea>
+    </div>
+
+    <button id="generate-btn" class="btn-generate" onclick="handleGenerate()">
+      ✨ &nbsp;Generate Tailored Resume
+    </button>
+
+  </section>
+
+  <!-- ── PROCESSING ────────────────────────────────────────── -->
+  <section id="processing-section" class="hidden">
+
+    <div class="stage-bar">
+      <div class="stage-node" id="sn-1">
+        <div class="stage-circle">1</div>
+        <span>Parse</span>
+      </div>
+      <div class="stage-line"></div>
+      <div class="stage-node" id="sn-2">
+        <div class="stage-circle">2</div>
+        <span>Analyse</span>
+      </div>
+      <div class="stage-line"></div>
+      <div class="stage-node" id="sn-3">
+        <div class="stage-circle">3</div>
+        <span>Build</span>
+      </div>
+    </div>
+
+    <div class="stream-monitor" id="stream-monitor">
+      <div class="stream-label" id="stream-label">Initialising…</div>
+      <div class="stream-body" id="stream-body"><span class="cursor-blink">▌</span></div>
+    </div>
+
+  </section>
+
+  <!-- ── RESULTS (builds up as sections complete) ──────────── -->
+  <section id="results-section" class="hidden">
+
+    <div id="match-banner" class="match-banner"></div>
+
+    <div id="gap-panel" class="gap-panel hidden"></div>
+
+    <div id="results-body"></div>
+
+    <div id="export-panel" class="export-panel hidden">
+      <div class="export-title">Ready to export</div>
+      <div id="flag-warning" class="flag-warning hidden">
+        ⚠️ &nbsp;<strong id="flag-count"></strong> bullet(s) flagged for possible hallucination.
+        Resolve them above before exporting.
+      </div>
+      <div class="export-buttons">
+        <button id="btn-docx" class="btn-export" onclick="exportResume('docx')">📄 &nbsp;Download DOCX</button>
+        <button id="btn-pdf"  class="btn-export btn-pdf-style" onclick="exportResume('pdf')">📕 &nbsp;Download PDF</button>
+      </div>
+    </div>
+
+  </section>
+
+</main>
+
+<div id="toast" class="toast hidden"></div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

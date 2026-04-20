@@ -1,0 +1,32 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "smartresume"
+version = "0.1.0"
+description = "Model-agnostic AI pipeline for tailored resume generation"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "pydantic>=2.0",
+    "pymupdf>=1.23",        # PDF text extraction
+    "pytesseract>=0.3",     # OCR fallback for scanned PDFs
+    "Pillow>=10.0",         # Image handling for Tesseract
+    "httpx>=0.25",          # HTTP client for API providers
+    "jinja2>=3.1",          # HTML template rendering
+    "weasyprint>=60.0",     # HTML -> PDF export
+    "python-docx>=1.1",     # DOCX export
+    "rich>=13.0",           # CLI output formatting
+    "typer>=0.9",           # CLI framework
+    "tomli>=2.0; python_version < '3.11'",
+]
+
+[project.optional-dependencies]
+openai = ["openai>=1.0"]
+anthropic = ["anthropic>=0.20"]
+llamacpp = ["llama-cpp-python>=0.2"]
+dev = ["pytest>=7.0", "pytest-asyncio", "ruff", "mypy"]
+
+[project.scripts]
+smartresume = "smartresume.cli:app"

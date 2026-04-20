@@ -1,0 +1,47 @@
+{
+  "personal": {
+    "full_name": "Alex Johnson",
+    "email": "alex@example.com",
+    "phone": "+1 555 0123",
+    "location": "Bangkok, Thailand",
+    "github": "github.com/alexj"
+  },
+  "experiences": [
+    {
+      "id": "exp001",
+      "title": "Backend Developer Intern",
+      "company": "TechCorp",
+      "start_date": "2023-06",
+      "end_date": "2023-12",
+      "bullets": [
+        "Built REST APIs using FastAPI and PostgreSQL",
+        "Reduced API response time by 40% through query optimization",
+        "Wrote unit tests achieving 85% code coverage"
+      ],
+      "technologies": ["Python", "FastAPI", "PostgreSQL", "Docker"]
+    }
+  ],
+  "education": [
+    {
+      "id": "edu001",
+      "degree": "B.Sc. Computer Science",
+      "institution": "King Mongkut University",
+      "graduation_year": "2024",
+      "gpa": "3.7"
+    }
+  ],
+  "skills": ["Python", "FastAPI", "PostgreSQL", "Docker", "Git", "REST APIs", "SQL"],
+  "projects": [
+    {
+      "id": "proj001",
+      "name": "SmartResume Engine",
+      "description": "Local-first AI pipeline for resume tailoring",
+      "technologies": ["Python", "Ollama", "Pydantic"],
+      "bullets": [
+        "Built a 5-stage pipeline processing PDF resumes end-to-end",
+        "Implemented provider-agnostic model adapter supporting Ollama and OpenAI"
+      ]
+    }
+  ],
+  "raw_text": "Alex Johnson Backend Developer Intern TechCorp Built REST APIs FastAPI PostgreSQL"
+}

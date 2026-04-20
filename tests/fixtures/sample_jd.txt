@@ -1,0 +1,22 @@
+Software Engineer — Backend (Mid-level)
+
+We are looking for a backend engineer to join our platform team.
+
+Requirements:
+- 2+ years of experience with Python and REST API development
+- Experience with FastAPI or Django
+- PostgreSQL or similar relational database experience
+- Familiarity with Docker and containerised environments
+- Git version control
+- Strong understanding of SQL and query optimisation
+
+Nice to have:
+- Experience with cloud platforms (AWS, GCP)
+- Knowledge of CI/CD pipelines
+- Experience with Kubernetes
+
+Responsibilities:
+- Design and build scalable REST APIs
+- Optimise database queries for performance
+- Write unit and integration tests
+- Collaborate with frontend and DevOps teams
