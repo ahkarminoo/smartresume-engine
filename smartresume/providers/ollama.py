@@ -15,7 +15,7 @@ class OllamaProvider(ModelProvider):
     model: any model name available in your Ollama instance
     """
 
-    def __init__(self, model: str = "qwen2.5:1.5b", base_url: str = "http://localhost:11434"):
+    def __init__(self, model: str = "qwen2.5:7b", base_url: str = "http://localhost:11434"):
         self.model = model
         self.base_url = base_url.rstrip("/")
 
@@ -41,6 +41,9 @@ class OllamaProvider(ModelProvider):
             "options": {
                 "temperature": temperature,
                 "num_predict": max_tokens,
+                "num_ctx": 8192,
+                "repeat_penalty": 1.1,
+                "num_gpu": -1,   # offload all layers to GPU; 0 = CPU only
             },
         }
 
@@ -73,7 +76,13 @@ class OllamaProvider(ModelProvider):
                 {"role": "user", "content": user},
             ],
             "stream": True,
-            "options": {"temperature": temperature, "num_predict": max_tokens},
+            "options": {
+                "temperature": temperature,
+                "num_predict": max_tokens,
+                "num_ctx": 8192,
+                "repeat_penalty": 1.1,
+                "num_gpu": -1,
+            },
         }
         if schema:
             payload["format"] = "json"

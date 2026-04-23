@@ -20,14 +20,19 @@ class DocumentParser:
     The model is given the schema shape explicitly in the prompt so it knows what to return.
     """
 
-    SYSTEM_PROMPT = """You are a resume parser. Your only job is to extract structured data from resume text.
-Extract every piece of information accurately. Do not add, infer, or embellish anything.
-If a field is not present in the resume text, omit it or use null.
-Preserve exact dates, titles, and technology names as written.
-Return ONLY a valid JSON object with no explanation."""
+    SYSTEM_PROMPT = """You are a resume parser. Extract structured data from resume text exactly as written.
+Do not add, infer, or embellish anything not present in the text.
+Return ONLY a valid JSON object with no explanation, no markdown."""
 
-    USER_PROMPT_TEMPLATE = """Parse the following resume text into this exact JSON structure:
+    USER_PROMPT_TEMPLATE = """Parse the resume text below into this exact JSON structure.
 
+RULES:
+- experiences[].title and experiences[].company MUST be non-empty strings. If you cannot find the company name, write "Unknown".
+- skills MUST be a flat array of individual skill strings. Do NOT group them (wrong: "Frontend: React, Next.js" — right: ["React", "Next.js"]).
+- If a date is not found, use null. Dates should be "YYYY-MM" format.
+- Copy bullet text exactly as written in the resume.
+
+JSON structure:
 {{
   "personal": {{
     "full_name": "string",
@@ -40,13 +45,13 @@ Return ONLY a valid JSON object with no explanation."""
   }},
   "experiences": [
     {{
-      "title": "string",
-      "company": "string",
-      "start_date": "YYYY-MM",
+      "title": "job title string — REQUIRED, never null",
+      "company": "company name string — REQUIRED, never null",
+      "start_date": "YYYY-MM or null",
       "end_date": "YYYY-MM or null",
       "location": "string or null",
       "bullets": ["original bullet text"],
-      "technologies": ["tech names mentioned"]
+      "technologies": ["individual tech name"]
     }}
   ],
   "education": [
@@ -58,14 +63,14 @@ Return ONLY a valid JSON object with no explanation."""
       "relevant_courses": []
     }}
   ],
-  "skills": ["list of all skills"],
+  "skills": ["React", "Python", "Docker"],
   "projects": [
     {{
-      "name": "string",
-      "description": "string",
-      "technologies": [],
+      "name": "project name — REQUIRED, never null",
+      "description": "one sentence description — REQUIRED, never null",
+      "technologies": ["tech"],
       "url": "string or null",
-      "bullets": []
+      "bullets": ["bullet text"]
     }}
   ]
 }}
@@ -101,6 +106,7 @@ Resume text:
 
         data = self.provider.parse_json_response(raw_json)
         data = self._sanitise(data)
+        data = self._clean(data)
         try:
             resume = ResumeJSON(**data, raw_text=raw_text)
         except Exception as e:
@@ -116,6 +122,43 @@ Resume text:
             return [self._sanitise(v) for v in data]
         if isinstance(data, str) and data.strip().lower() in ("null", "none", "n/a", ""):
             return None
+        return data
+
+    def _clean(self, data: dict) -> dict:
+        """
+        Drop malformed entries and flatten grouped skills before Pydantic sees the data.
+        This handles cases where the model returns null for required string fields.
+        """
+        # Drop experiences missing required string fields
+        exps = data.get("experiences") or []
+        data["experiences"] = [
+            e for e in exps
+            if isinstance(e.get("title"), str) and e["title"].strip()
+            and isinstance(e.get("company"), str) and e["company"].strip()
+        ]
+
+        # Drop projects missing required string fields
+        projs = data.get("projects") or []
+        data["projects"] = [
+            p for p in projs
+            if isinstance(p.get("name"), str) and p["name"].strip()
+            and isinstance(p.get("description"), str) and p["description"].strip()
+        ]
+
+        # Flatten grouped skills: "Frontend: React, Next.js" → ["React", "Next.js"]
+        raw_skills = data.get("skills") or []
+        flat: list[str] = []
+        for item in raw_skills:
+            if not isinstance(item, str):
+                continue
+            # Strip a "Category: " prefix if present
+            item = re.sub(r"^[^:]{1,30}:\s*", "", item)
+            for skill in item.split(","):
+                skill = skill.strip()
+                if skill and len(skill) < 60:
+                    flat.append(skill)
+        data["skills"] = flat
+
         return data
 
     def _extract_text(self, path: Path) -> str:

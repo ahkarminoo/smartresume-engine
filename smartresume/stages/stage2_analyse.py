@@ -1,7 +1,7 @@
 from __future__ import annotations
 from pathlib import Path
 from ..schemas.resume import ResumeJSON
-from ..schemas.pipeline import GapReport, RankedExperience
+from ..schemas.pipeline import GapReport, RankedExperience, BoostAction
 from ..providers.base import ModelProvider
 
 PROMPT_PATH = Path(__file__).parent.parent.parent / "prompts" / "gap_analysis.txt"
@@ -10,8 +10,8 @@ PROMPT_PATH = Path(__file__).parent.parent.parent / "prompts" / "gap_analysis.tx
 class GapAnalyser:
     """
     Stage 2: Compares ResumeJSON against the job description.
-    Returns a GapReport with matched/missing skills, ranked experiences,
-    and guidance for the content builder.
+    Returns a GapReport with matched/missing skills, transferable skills,
+    boost recommendations, and honest + projected match scores.
 
     Key design decision: processes the ENTIRE resume at once here (not per-section)
     because gap analysis requires seeing the whole picture to rank experiences.
@@ -21,11 +21,14 @@ class GapAnalyser:
     SCHEMA = {
         "matched_skills": [],
         "missing_skills": [],
+        "transferable_skills": [],
         "jd_keywords": [],
         "ranked_experiences": [],
         "overall_match_pct": 0.0,
+        "post_tailoring_pct": 0.0,
         "role_level": "mid",
         "summary_guidance": "",
+        "boost_actions": [],
     }
 
     def __init__(self, provider: ModelProvider):
@@ -39,8 +42,8 @@ class GapAnalyser:
             system=self.system_prompt,
             user=user_msg,
             schema=self.SCHEMA,
-            max_tokens=1500,
-            temperature=0.2,
+            max_tokens=2000,
+            temperature=0.1,  # very low — scoring must be deterministic
         )
 
         data = self.provider.parse_json_response(raw)
@@ -56,50 +59,80 @@ class GapAnalyser:
                     emphasis_suggestion=item.get("emphasis_suggestion", ""),
                 ))
 
+        boost_actions = []
+        for item in data.get("boost_actions", []):
+            try:
+                boost_actions.append(BoostAction(
+                    action=item.get("action", "add_skill"),
+                    item=item.get("item", ""),
+                    rationale=item.get("rationale", ""),
+                    estimated_gain=float(item.get("estimated_gain", 0)),
+                ))
+            except Exception:
+                pass
+
+        overall = float(data.get("overall_match_pct", 0))
+        post = float(data.get("post_tailoring_pct", 0))
+        # Ensure post_tailoring_pct >= overall_match_pct
+        post = max(post, overall)
+
         return GapReport(
             matched_skills=data.get("matched_skills", []),
             missing_skills=data.get("missing_skills", []),
+            transferable_skills=data.get("transferable_skills", []),
             jd_keywords=data.get("jd_keywords", []),
             ranked_experiences=ranked,
-            overall_match_pct=float(data.get("overall_match_pct", 0)),
+            overall_match_pct=overall,
+            post_tailoring_pct=post,
             role_level=data.get("role_level", "mid"),
             summary_guidance=data.get("summary_guidance", ""),
+            boost_actions=boost_actions,
         )
 
     def _build_user_message(self, resume: ResumeJSON, jd: str) -> str:
-        resume_summary = {
-            "skills": resume.skills,
-            "experiences": [
-                {
-                    "title": exp.title,
-                    "company": exp.company,
-                    "technologies": exp.technologies,
-                    "duration": f"{exp.start_date} to {exp.end_date or 'present'}",
-                }
-                for exp in resume.experiences
-            ],
-            "projects": [
-                {"name": p.name, "technologies": p.technologies}
-                for p in resume.projects
-            ],
-        }
+        # Compact but complete resume representation
+        experiences_text = "\n".join(
+            f"  - {exp.title} at {exp.company} ({exp.start_date} to {exp.end_date or 'present'})\n"
+            f"    Technologies: {', '.join(exp.technologies) or 'none listed'}\n"
+            f"    Bullets: {'; '.join(exp.bullets[:3]) or 'none'}"
+            for exp in resume.experiences
+        )
+        projects_text = "\n".join(
+            f"  - {p.name}: {p.description[:120]} | Tech: {', '.join(p.technologies)}"
+            for p in resume.projects
+        )
 
         return (
-            f"CANDIDATE RESUME SUMMARY:\n{resume_summary}\n\n"
-            f"JOB DESCRIPTION:\n{jd[:3000]}\n\n"
-            f"For ranked_experiences, use the experience title as 'experience_title' field "
-            f"so I can match it back. Include relevance_score (0-1), matched_skills list, "
-            f"and emphasis_suggestion string."
+            f"=== CANDIDATE RESUME ===\n"
+            f"Skills: {', '.join(resume.skills)}\n\n"
+            f"Experiences:\n{experiences_text}\n\n"
+            f"Projects:\n{projects_text or '  none'}\n\n"
+            f"Education: {', '.join(f'{e.degree} from {e.institution}' for e in resume.education)}\n\n"
+            f"=== JOB DESCRIPTION ===\n{jd[:3500]}\n\n"
+            f"=== INSTRUCTIONS ===\n"
+            f"Follow the 6-step scoring methodology from your system prompt exactly.\n"
+            f"For ranked_experiences, use the exact job title string as 'experience_title'.\n"
+            f"Return ONLY the JSON object."
         )
 
     def _match_experience_id(self, resume: ResumeJSON, title: str) -> str | None:
+        title_lower = title.lower()
         for exp in resume.experiences:
-            if title.lower() in exp.title.lower() or exp.title.lower() in title.lower():
+            if title_lower in exp.title.lower() or exp.title.lower() in title_lower:
+                return exp.id
+        # Fallback: fuzzy word overlap
+        title_words = set(title_lower.split())
+        for exp in resume.experiences:
+            exp_words = set(exp.title.lower().split())
+            if title_words & exp_words:
                 return exp.id
         return resume.experiences[0].id if resume.experiences else None
 
     def _default_prompt(self) -> str:
         return (
             "You are an expert technical recruiter. Perform a structured gap analysis "
-            "between the candidate resume and job description. Return ONLY valid JSON."
+            "between the candidate resume and job description. "
+            "Return ONLY valid JSON with keys: matched_skills, missing_skills, "
+            "transferable_skills, jd_keywords, ranked_experiences, overall_match_pct, "
+            "post_tailoring_pct, role_level, summary_guidance, boost_actions."
         )

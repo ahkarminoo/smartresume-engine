@@ -1,0 +1,26 @@
+Alex Johnson
+alex@example.com | +1 555 0123 | Bangkok, Thailand | github.com/alexj
+
+EXPERIENCE
+
+Backend Developer Intern — TechCorp
+June 2023 – December 2023
+- Built REST APIs using FastAPI and PostgreSQL
+- Reduced API response time by 40% through query optimization
+- Wrote unit tests achieving 85% code coverage
+Technologies: Python, FastAPI, PostgreSQL, Docker
+
+PROJECTS
+
+SmartResume Engine
+Local-first AI pipeline for resume tailoring
+- Built a 5-stage pipeline processing PDF resumes end-to-end
+- Implemented provider-agnostic model adapter supporting Ollama and OpenAI
+Technologies: Python, Ollama, Pydantic
+
+EDUCATION
+
+B.Sc. Computer Science — King Mongkut University (2024)  GPA: 3.7
+
+SKILLS
+Python, FastAPI, PostgreSQL, Docker, Git, REST APIs, SQL

@@ -5,9 +5,11 @@ const state = {
   pendingFlags: new Set(),   // bullet element IDs still needing resolution
   sectionMeta: {},           // id -> {kind, label, sub, dates}
   jdKeywords: [],            // keywords extracted by stage 2
-  baseMatchPct: 0,           // initial match % from gap report
+  baseMatchPct: 0,           // original CV match %
+  postTailoringPct: 0,       // projected % after AI tailoring
   resumeRawText: '',         // raw resume text for addable skill detection
   rescoreTimer: null,        // debounce handle for live re-score
+  pendingSkills: [],         // skills clicked before the grid rendered
 };
 
 // ── DOM refs ─────────────────────────────────────────────
@@ -64,10 +66,19 @@ async function handleGenerate() {
   state.sectionMeta = {};
   state.jdKeywords = [];
   state.baseMatchPct = 0;
+  state.postTailoringPct = 0;
   state.resumeRawText = '';
+  state.pendingSkills = [];
   clearTimeout(state.rescoreTimer);
   resultsBody.innerHTML = '';
-  matchBanner.innerHTML = '';
+  matchBanner.classList.add('hidden');
+  $('score-original').textContent = '—';
+  $('live-score').textContent = '—';
+  $('score-bar-original').style.width = '0';
+  $('score-bar-live').style.width = '0';
+  $('live-score-note').textContent = 'projected';
+  $('chip-level').textContent = '';
+  $('score-missing-chips').innerHTML = '';
   $('gap-panel').innerHTML = '';
   $('gap-panel').classList.add('hidden');
   exportPanel.classList.add('hidden');
@@ -135,7 +146,8 @@ function handleStageDone(ev) {
   }
   if (ev.stage === 2 && ev.gap) {
     state.jdKeywords = (ev.gap.jd_keywords || []).map(k => k.toLowerCase());
-    state.baseMatchPct = Math.round(ev.gap.match_pct || 0);
+    state.baseMatchPct    = Math.round(ev.gap.match_pct || 0);
+    state.postTailoringPct = Math.round(ev.gap.post_tailoring_pct || ev.gap.match_pct || 0);
     renderMatchBanner(ev.gap);
     renderGapPanel(ev.gap);
   }
@@ -295,11 +307,15 @@ function handleComplete(ev) {
   resultsBody.appendChild(skillsCard);
 
   const grid = $('skills-grid');
-  const jdKeywords = new Set((ev.gap?.jd_keywords || []).map(k => k.toLowerCase()));
+  const jdKeywordsSet = new Set(state.jdKeywords);
   (ev.skills || []).forEach(skill => {
-    grid.appendChild(makeSkillChip(skill, jdKeywords.has(skill.toLowerCase())));
+    grid.appendChild(makeSkillChip(skill, jdKeywordsSet.has(skill.toLowerCase())));
   });
   initSkillsDnD(grid);
+
+  // Apply any skills clicked before the grid existed
+  state.pendingSkills.forEach(skill => _addSkillToGrid(grid, skill));
+  state.pendingSkills = [];
 
   // Export panel
   exportPanel.classList.remove('hidden');
@@ -315,40 +331,51 @@ function handleError(ev) {
 }
 
 // ── Match banner ──────────────────────────────────────────
-function renderMatchBanner(gap) {
-  const pct = Math.round(gap.match_pct || 0);
-  const color = pct >= 70 ? '#059669' : pct >= 45 ? '#D97706' : '#DC2626';
-  matchBanner.innerHTML = `
-    <div>
-      <div class="match-score" id="live-score" style="color:${color}">${pct}%</div>
-      <div class="match-label">job match</div>
-      <div class="match-score-live" id="live-score-note">initial scan</div>
-    </div>
-    <div class="match-chips">
-      <span class="chip chip-level">${capitalize(gap.role_level || 'mid')} level</span>
-      ${(gap.missing || []).slice(0,3).map(s =>
-        `<span class="chip chip-missing">missing: ${escHtml(s)}</span>`
-      ).join('')}
-    </div>`;
+function scoreColor(pct) {
+  return pct >= 75 ? '#059669' : pct >= 50 ? '#D97706' : '#DC2626';
 }
 
-// ── Gap panel (Feature 2) ─────────────────────────────────
-function renderGapPanel(gap) {
-  const panel = $('gap-panel');
-  const jdSet  = new Set((gap.jd_keywords || []).map(k => k.toLowerCase()));
-  const haveSet = new Set((gap.matched   || []).map(k => k.toLowerCase()));
-  const allMissing = (gap.missing || []);
+function renderMatchBanner(gap) {
+  const orig  = Math.round(gap.match_pct || 0);
+  const after = Math.round(gap.post_tailoring_pct || orig);
 
-  // Classify missing skills
-  const addable = allMissing.filter(s => state.resumeRawText.includes(s.toLowerCase()));
-  const truly   = allMissing.filter(s => !state.resumeRawText.includes(s.toLowerCase()));
-  const matched = [...haveSet].filter(k => jdSet.has(k));
+  $('score-original').textContent = orig + '%';
+  $('score-original').style.color = scoreColor(orig);
+  $('score-bar-original').style.width  = orig + '%';
+  $('score-bar-original').style.background = scoreColor(orig);
+
+  $('live-score').textContent = after + '%';
+  $('live-score').style.color = scoreColor(after);
+  $('score-bar-live').style.width  = after + '%';
+  $('score-bar-live').style.background = scoreColor(after);
+  $('live-score-note').textContent = after > orig ? `↑ +${after - orig}% from tailoring` : 'projected';
+
+  $('chip-level').textContent = capitalize(gap.role_level || 'mid') + ' level';
+  const missingEl = $('score-missing-chips');
+  missingEl.innerHTML = (gap.missing || []).slice(0, 3)
+    .map(s => `<span class="chip chip-missing">missing: ${escHtml(s)}</span>`).join('');
+
+  matchBanner.classList.remove('hidden');
+}
+
+// ── Gap panel ─────────────────────────────────────────────
+function renderGapPanel(gap) {
+  const panel    = $('gap-panel');
+  const jdSet    = new Set((gap.jd_keywords  || []).map(k => k.toLowerCase()));
+  const haveSet  = new Set((gap.matched      || []).map(k => k.toLowerCase()));
+  const allMiss  = (gap.missing || []);
+  const boosts   = (gap.boost_actions || []);
+  const after    = Math.round(gap.post_tailoring_pct || gap.match_pct || 0);
+
+  const addable  = allMiss.filter(s => state.resumeRawText.includes(s.toLowerCase()));
+  const truly    = allMiss.filter(s => !state.resumeRawText.includes(s.toLowerCase()));
+  const matched  = [...haveSet].filter(k => jdSet.has(k));
 
   let html = `<div class="gap-panel-title">Skill Gap Analysis</div><div class="gap-groups">`;
 
   if (matched.length) {
     html += `<div>
-      <div class="gap-group-label matched">✓ You have (${matched.length})</div>
+      <div class="gap-group-label matched">✓ Already in your resume (${matched.length})</div>
       <div class="gap-chips">${matched.map(s =>
         `<span class="gap-chip matched">${escHtml(s)}</span>`).join('')}
       </div></div>`;
@@ -356,18 +383,42 @@ function renderGapPanel(gap) {
 
   if (addable.length) {
     html += `<div>
-      <div class="gap-group-label addable">💡 In your background — add to resume (${addable.length})</div>
+      <div class="gap-group-label addable">💡 In your background — click to add to Skills (${addable.length})</div>
       <div class="gap-chips">${addable.map(s =>
-        `<span class="gap-chip addable" onclick="addSkillFromGap(this,'${escHtml(s)}')" title="Click to add to Skills">${escHtml(s)}</span>`).join('')}
+        `<span class="gap-chip addable" onclick="addSkillFromGap(this,'${escHtml(s)}')">${escHtml(s)}</span>`).join('')}
       </div></div>`;
   }
 
   if (truly.length) {
     html += `<div>
-      <div class="gap-group-label missing">✗ Not in resume — click to add anyway (${truly.length})</div>
+      <div class="gap-group-label missing">✗ Not in resume — click to add (${truly.length})</div>
       <div class="gap-chips">${truly.map(s =>
-        `<span class="gap-chip missing" onclick="addSkillFromGap(this,'${escHtml(s)}')" title="Click to add to Skills">${escHtml(s)}</span>`).join('')}
+        `<span class="gap-chip missing-add" onclick="addSkillFromGap(this,'${escHtml(s)}')">${escHtml(s)}</span>`).join('')}
       </div></div>`;
+  }
+
+  // Boost actions — what to develop to close the gap to 90%
+  if (boosts.length && after < 90) {
+    const gapTo90 = Math.max(0, 90 - after);
+    html += `<div class="boost-section">
+      <div class="gap-group-label boost">🚀 To reach 90% — you need ~${gapTo90}% more</div>
+      <div class="boost-list">`;
+    let cumulative = 0;
+    for (const b of boosts) {
+      cumulative += b.estimated_gain;
+      html += `<div class="boost-item">
+        <span class="boost-tag">${escHtml(b.action.replace(/_/g,' '))}</span>
+        <span class="boost-item-name">${escHtml(b.item)}</span>
+        <span class="boost-gain">+${Math.round(b.estimated_gain)}%</span>
+        <span class="boost-rationale">${escHtml(b.rationale)}</span>
+      </div>`;
+      if (cumulative >= gapTo90) break;
+    }
+    html += `</div></div>`;
+  } else if (after >= 90) {
+    html += `<div class="boost-section boost-great">
+      <span>🎯 Projected above 90% after tailoring — strong match!</span>
+    </div>`;
   }
 
   html += `</div>`;
@@ -376,16 +427,27 @@ function renderGapPanel(gap) {
 }
 
 function addSkillFromGap(chipEl, skill) {
+  // Mark chip as added immediately regardless of whether grid exists yet
+  chipEl.classList.remove('addable', 'missing-add');
+  chipEl.classList.add('gap-chip-added');
+  chipEl.onclick = null;
+  chipEl.title = '';
+
   const grid = $('skills-grid');
-  if (!grid) return;
-  // Don't duplicate
+  if (!grid) {
+    // Grid not rendered yet (still in Stage 3) — queue it
+    state.pendingSkills.push(skill);
+    showToast(`"${skill}" queued — will appear in Skills when ready`);
+    return;
+  }
+  _addSkillToGrid(grid, skill);
+}
+
+function _addSkillToGrid(grid, skill) {
   const exists = [...grid.querySelectorAll('.skill-chip')]
     .some(c => c.dataset.skill.toLowerCase() === skill.toLowerCase());
-  if (exists) { showToast(`"${skill}" is already in your skills list`); return; }
+  if (exists) return;
   grid.insertBefore(makeSkillChip(skill, true), grid.firstChild);
-  chipEl.classList.remove('addable');
-  chipEl.classList.add('matched');
-  chipEl.onclick = null;
   scheduleRecalculate();
   showToast(`Added "${skill}" to your skills ✓`);
 }
@@ -409,20 +471,27 @@ function recalculate() {
 
   const corpus = parts.join(' ');
   const matchedCount = state.jdKeywords.filter(kw => corpus.includes(kw)).length;
-  const pct = Math.round((matchedCount / state.jdKeywords.length) * 100);
+  // Never drop below the AI's projected score — exact-string matching misses
+  // semantic/transferable matches that the gap analyser already counted.
+  const pct = Math.max(
+    Math.round((matchedCount / state.jdKeywords.length) * 100),
+    state.postTailoringPct
+  );
 
   const scoreEl = $('live-score');
   const noteEl  = $('live-score-note');
+  const barEl   = $('score-bar-live');
   if (!scoreEl) return;
 
-  const color = pct >= 70 ? '#059669' : pct >= 45 ? '#D97706' : '#DC2626';
+  const color = scoreColor(pct);
   scoreEl.style.color = color;
   scoreEl.textContent = pct + '%';
-  if (noteEl) noteEl.textContent = pct > state.baseMatchPct
-    ? `↑ improved from ${state.baseMatchPct}%`
-    : pct < state.baseMatchPct
-      ? `↓ from ${state.baseMatchPct}%`
-      : 'live score';
+  if (barEl) { barEl.style.width = pct + '%'; barEl.style.background = color; }
+  if (noteEl) {
+    const orig = state.baseMatchPct;
+    noteEl.textContent = pct > orig ? `↑ +${pct - orig}% from tailoring`
+      : pct < orig ? `↓ from ${orig}%` : 'live · edit content to improve';
+  }
 }
 
 // ── Bullet helpers ────────────────────────────────────────
@@ -561,8 +630,10 @@ function initSkillsDnD(container) {
 // ── Export gate ───────────────────────────────────────────
 function updateExportState() {
   const hasFlags = state.pendingFlags.size > 0;
-  $('btn-docx').disabled = hasFlags;
-  $('btn-pdf').disabled  = hasFlags;
+  const btnDocx    = $('btn-docx');
+  const btnBuilder = $('btn-builder');
+  if (btnDocx)    btnDocx.disabled    = hasFlags;
+  if (btnBuilder) btnBuilder.disabled = hasFlags;
   if (hasFlags) {
     flagWarning.classList.remove('hidden');
     flagCount.textContent = state.pendingFlags.size;
@@ -612,7 +683,8 @@ function collectContent() {
 async function exportResume(fmt) {
   if (!state.resumeJson) { showToast('No resume data. Run generation first.', true); return; }
 
-  const btn = fmt === 'docx' ? $('btn-docx') : $('btn-pdf');
+  const btn = $('btn-docx');
+  if (!btn) return;
   const orig = btn.textContent;
   btn.disabled = true;
   btn.textContent = 'Exporting…';
@@ -621,7 +693,11 @@ async function exportResume(fmt) {
     const resp = await fetch(`/api/export/${fmt}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ resume: state.resumeJson, content: collectContent() }),
+      body: JSON.stringify({
+        resume: state.resumeJson,
+        content: collectContent(),
+        template: 'classic',
+      }),
     });
     if (!resp.ok) {
       const err = await resp.json();
@@ -676,3 +752,256 @@ function showError(msg) {
   streamBody.textContent  = msg;
   showToast(msg, true);
 }
+
+// ── Canvas Builder ────────────────────────────────────────
+
+function openCanvasBuilder() {
+  renderCanvas();
+  $('canvas-section').classList.remove('hidden');
+  $('canvas-section').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  // Wait for layout then measure page breaks
+  requestAnimationFrame(() => requestAnimationFrame(updatePageBreakIndicator));
+}
+
+function closeCanvas() {
+  $('canvas-section').classList.add('hidden');
+  exportPanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+function setCanvasTheme(btn) {
+  document.querySelectorAll('.theme-pill').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  $('resume-canvas').className = `resume-canvas cv-theme-${btn.dataset.theme}`;
+}
+
+function renderCanvas() {
+  const canvas = $('resume-canvas');
+  canvas.innerHTML = '';
+  const resume = state.resumeJson;
+  if (!resume) return;
+
+  // Personal header — always at top, not draggable
+  const p = resume.personal;
+  const contactParts = [p.email, p.phone, p.location, p.linkedin, p.github].filter(Boolean);
+  const header = document.createElement('div');
+  header.className = 'cv-paper-header';
+  header.innerHTML = `
+    <div class="cv-name">${escHtml(p.full_name)}</div>
+    <div class="cv-contact">${contactParts.map(escHtml).join(' &nbsp;·&nbsp; ')}</div>`;
+  canvas.appendChild(header);
+
+  // Sortable section blocks
+  const sortable = document.createElement('div');
+  sortable.className = 'cv-sortable';
+  canvas.appendChild(sortable);
+
+  // Summary
+  const summaryTa = $('summary-textarea');
+  if (summaryTa) {
+    sortable.appendChild(_cvBlock({ type: 'summary', content: summaryTa.value }));
+  }
+
+  // Experiences — one draggable block per entry
+  [...resultsBody.querySelectorAll('.result-card[data-kind="experience"]')].forEach(card => {
+    sortable.appendChild(_cvBlock({
+      type: 'experience',
+      entries: [{
+        id:      card.dataset.id,
+        meta:    state.sectionMeta[card.dataset.id] || {},
+        bullets: [...card.querySelectorAll('.bullet-textarea')].map(t => t.value.trim()).filter(Boolean),
+      }],
+    }));
+  });
+
+  // Projects — one draggable block per entry
+  [...resultsBody.querySelectorAll('.result-card[data-kind="project"]')].forEach(card => {
+    sortable.appendChild(_cvBlock({
+      type: 'project',
+      entries: [{
+        id:      card.dataset.id,
+        meta:    state.sectionMeta[card.dataset.id] || {},
+        bullets: [...card.querySelectorAll('.bullet-textarea')].map(t => t.value.trim()).filter(Boolean),
+      }],
+    }));
+  });
+
+  // Skills
+  const skillsGrid = $('skills-grid');
+  if (skillsGrid) {
+    const skills = [...skillsGrid.querySelectorAll('.skill-chip')].map(c => c.dataset.skill);
+    if (skills.length) sortable.appendChild(_cvBlock({ type: 'skills', skills }));
+  }
+
+  // Education
+  const eduItems = resume.education || [];
+  if (eduItems.length) sortable.appendChild(_cvBlock({ type: 'education', items: eduItems }));
+
+  _initCanvasDnD(sortable);
+}
+
+function _cvBlock(sec) {
+  const block = document.createElement('div');
+  block.className = 'cv-block';
+  block.draggable = true;
+  block.dataset.type = sec.type;
+
+  const handle = '<div class="cv-drag-handle no-print" title="Drag to reorder">⠿</div>';
+
+  if (sec.type === 'summary') {
+    block.innerHTML = `
+      ${handle}
+      <div class="cv-section-title">Summary</div>
+      <div class="cv-text" contenteditable="true" spellcheck="true">${escHtml(sec.content)}</div>`;
+
+  } else if (sec.type === 'experience' || sec.type === 'project') {
+    const heading = sec.type === 'experience' ? 'Experience' : 'Projects';
+    const entriesHtml = sec.entries.map(e => {
+      const { meta, bullets, id } = e;
+      const bulletsHtml = bullets.map(b =>
+        `<div class="cv-bullet" contenteditable="true" spellcheck="true">${escHtml(b)}</div>`
+      ).join('');
+      return `
+        <div class="cv-entry" data-id="${escHtml(id)}">
+          <div class="cv-entry-header">
+            <span class="cv-entry-title">${escHtml(meta.label || '')}${meta.sub ? ` — <span class="cv-entry-co">${escHtml(meta.sub)}</span>` : ''}</span>
+            ${meta.dates ? `<span class="cv-entry-dates">${escHtml(meta.dates)}</span>` : ''}
+          </div>
+          <div class="cv-bullets">${bulletsHtml}</div>
+        </div>`;
+    }).join('');
+    block.innerHTML = `${handle}<div class="cv-section-title">${heading}</div>${entriesHtml}`;
+
+  } else if (sec.type === 'skills') {
+    block.innerHTML = `
+      ${handle}
+      <div class="cv-section-title">Skills</div>
+      <div class="cv-text" contenteditable="true" spellcheck="true">${sec.skills.map(escHtml).join(', ')}</div>`;
+
+  } else if (sec.type === 'education') {
+    const itemsHtml = sec.items.map(e => `
+      <div class="cv-edu-item">
+        <strong>${escHtml(e.degree || '')}</strong> — ${escHtml(e.institution || '')}
+        ${e.graduation_year ? `<span class="cv-entry-dates">(${escHtml(e.graduation_year)})</span>` : ''}
+      </div>`).join('');
+    block.innerHTML = `${handle}<div class="cv-section-title">Education</div>${itemsHtml}`;
+  }
+
+  return block;
+}
+
+function _initCanvasDnD(container) {
+  let src = null;
+  container.addEventListener('dragstart', e => {
+    src = e.target.closest('.cv-block');
+    if (src) { src.classList.add('cv-dragging'); e.dataTransfer.effectAllowed = 'move'; }
+  });
+  container.addEventListener('dragend', () => {
+    if (src) src.classList.remove('cv-dragging');
+    container.querySelectorAll('.cv-block').forEach(b => b.classList.remove('cv-drop-above','cv-drop-below'));
+    src = null;
+  });
+  container.addEventListener('dragover', e => {
+    e.preventDefault();
+    const tgt = e.target.closest('.cv-block');
+    container.querySelectorAll('.cv-block').forEach(b => b.classList.remove('cv-drop-above','cv-drop-below'));
+    if (tgt && tgt !== src) {
+      const mid = tgt.getBoundingClientRect().top + tgt.getBoundingClientRect().height / 2;
+      tgt.classList.add(e.clientY < mid ? 'cv-drop-above' : 'cv-drop-below');
+    }
+  });
+  container.addEventListener('drop', e => {
+    e.preventDefault();
+    const tgt = e.target.closest('.cv-block');
+    if (tgt && src && tgt !== src) {
+      const mid = tgt.getBoundingClientRect().top + tgt.getBoundingClientRect().height / 2;
+      container.insertBefore(src, e.clientY < mid ? tgt : tgt.nextSibling);
+    }
+    container.querySelectorAll('.cv-block').forEach(b => b.classList.remove('cv-drop-above','cv-drop-below'));
+    requestAnimationFrame(updatePageBreakIndicator);
+  });
+}
+
+function updatePageBreakIndicator() {
+  const canvas = $('resume-canvas');
+  const sortable = canvas?.querySelector('.cv-sortable');
+  if (!canvas || !sortable) return;
+
+  // Remove old indicators
+  sortable.querySelectorAll('.cv-page-break').forEach(el => el.remove());
+
+  // A4 printable height at 96 dpi with 12mm margins ≈ 1032px
+  // Subtract canvas paddingTop (52px) so we measure from content start
+  const PAGE_H = 1032;
+  const canvasRect = canvas.getBoundingClientRect();
+  let placed = false;
+
+  [...sortable.children].forEach(child => {
+    if (placed) return;
+    const childTop = child.getBoundingClientRect().top - canvasRect.top;
+    if (childTop >= PAGE_H) {
+      const line = document.createElement('div');
+      line.className = 'cv-page-break no-print';
+      line.innerHTML = '<span>✂ &nbsp;page 2 starts here &nbsp;✂</span>';
+      sortable.insertBefore(line, child);
+      placed = true;
+    }
+  });
+}
+
+function exportFromCanvas(fmt) {
+  if (!state.resumeJson) { showToast('No resume data.', true); return; }
+  const canvas = $('resume-canvas');
+
+  const summary = canvas.querySelector('.cv-block[data-type="summary"] .cv-text')?.textContent.trim() || '';
+
+  const experience_sections = [];
+  canvas.querySelectorAll('.cv-block[data-type="experience"] .cv-entry').forEach(entry => {
+    const bullets = [...entry.querySelectorAll('.cv-bullet')].map(b => b.textContent.trim()).filter(Boolean);
+    experience_sections.push({ source_id: entry.dataset.id, bullets });
+  });
+
+  const project_sections = [];
+  canvas.querySelectorAll('.cv-block[data-type="project"] .cv-entry').forEach(entry => {
+    const bullets = [...entry.querySelectorAll('.cv-bullet')].map(b => b.textContent.trim()).filter(Boolean);
+    project_sections.push({ source_id: entry.dataset.id, bullets });
+  });
+
+  const skillsText = canvas.querySelector('.cv-block[data-type="skills"] .cv-text')?.textContent || '';
+  const skills = skillsText.split(',').map(s => s.trim()).filter(Boolean);
+
+  const theme = $('resume-canvas').className.replace('resume-canvas cv-theme-', '') || 'classic';
+  const btn = $('btn-canvas-docx');
+  const orig = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'Exporting…';
+
+  fetch(`/api/export/${fmt}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      resume: state.resumeJson,
+      content: { summary, experience_sections, project_sections, skills },
+      template: theme,
+    }),
+  })
+    .then(r => r.ok ? r.blob() : r.json().then(e => Promise.reject(e.error || 'Export failed')))
+    .then(blob => {
+      const url = URL.createObjectURL(blob);
+      Object.assign(document.createElement('a'), { href: url, download: `tailored_resume.${fmt}` }).click();
+      URL.revokeObjectURL(url);
+      showToast(`Downloaded tailored_resume.${fmt} ✓`);
+    })
+    .catch(err => showToast('Export failed: ' + err, true))
+    .finally(() => { btn.textContent = orig; btn.disabled = false; });
+}
+
+// ── Static button wiring (avoids inline onclick scope issues) ─
+document.addEventListener('DOMContentLoaded', () => {
+  $('btn-builder')?.addEventListener('click', openCanvasBuilder);
+  $('btn-canvas-close')?.addEventListener('click', closeCanvas);
+  $('btn-canvas-print')?.addEventListener('click', () => window.print());
+  $('btn-canvas-docx')?.addEventListener('click', () => exportFromCanvas('docx'));
+  document.querySelectorAll('.theme-pill').forEach(btn => {
+    btn.addEventListener('click', () => setCanvasTheme(btn));
+  });
+});

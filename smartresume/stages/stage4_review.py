@@ -38,6 +38,7 @@ class ReviewGate:
             experience_sections=content.experience_sections,
             project_sections=content.project_sections,
             skills_reordered=content.skills_reordered,
+            cover_letter=content.cover_letter,
         )
 
     def _interactive_review(self, content: ResumeContent) -> ApprovedContent:
@@ -70,6 +71,7 @@ class ReviewGate:
             experience_sections=final_exp_sections,
             project_sections=final_proj_sections,
             skills_reordered=content.skills_reordered,
+            cover_letter=content.cover_letter,
         )
 
     def _review_bullets(self, section: GeneratedSection) -> list[str]:

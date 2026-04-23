@@ -21,22 +21,7 @@ import httpx as _httpx
 from smartresume.providers.ollama import OllamaProvider
 
 
-def _available_ollama_models(base_url: str = "http://localhost:11434") -> set[str]:
-    try:
-        r = _httpx.get(f"{base_url}/api/tags", timeout=5.0)
-        return {m["name"] for m in r.json().get("models", [])}
-    except Exception:
-        return set()
-
-
-def _pick_build_model(base_url: str = "http://localhost:11434") -> str:
-    available = _available_ollama_models(base_url)
-    for preferred in ("deepseek-r1:7b", "deepseek-r1:1.5b", "deepseek-r1:latest"):
-        if preferred in available:
-            return preferred
-    log.warning("deepseek-r1 not found in Ollama — falling back to qwen2.5:1.5b for Stage 3. "
-                "Run: ollama pull deepseek-r1:1.5b")
-    return "qwen2.5:1.5b"
+MODEL = "qwen2.5:7b"  # single model for all stages
 from smartresume.schemas.pipeline import ApprovedContent, GeneratedSection
 from smartresume.schemas.resume import ResumeJSON
 from smartresume.schemas.validators import FaithfulnessChecker
@@ -78,17 +63,13 @@ async def stream_pipeline(
         try:
             log.info("Pipeline started | file=%s size=%d jd_len=%d",
                      resume_file.filename, os.path.getsize(resume_path), len(job_description))
-            # qwen: fast JSON extraction for structured stages 1 & 2
-            qwen_provider = OllamaProvider(model="qwen2.5:7b")
-            # deepseek: reasoning model for stage 3 (falls back to qwen if not pulled)
-            build_model = _pick_build_model()
-            deepseek_provider = OllamaProvider(model=build_model)
-            log.info("Model split: stages 1+2 → qwen2.5:7b | stage 3 → %s", build_model)
+            provider = OllamaProvider(model=MODEL)
+            log.info("Model: %s (single model for all stages)", MODEL)
 
             # ── Stage 1: parse ──────────────────────────────────────────
             send({"type": "progress", "stage": 1, "msg": "Reading and parsing your resume…"})
             log.info("Stage 1 start: parsing %s", resume_path)
-            resume = DocumentParser(qwen_provider).parse(resume_path)
+            resume = DocumentParser(provider).parse(resume_path)
             log.info("Stage 1 done: name=%s exps=%d skills=%d",
                      resume.personal.full_name, len(resume.experiences), len(resume.skills))
             send({"type": "stage_done", "stage": 1, "resume": resume.model_dump()})
@@ -96,18 +77,25 @@ async def stream_pipeline(
             # ── Stage 2: gap analysis ────────────────────────────────────
             send({"type": "progress", "stage": 2, "msg": "Analysing job fit…"})
             log.info("Stage 2 start: gap analysis")
-            gap = GapAnalyser(qwen_provider).analyse(resume, job_description)
-            log.info("Stage 2 done: match=%.0f%% role=%s missing=%s",
-                     gap.overall_match_pct, gap.role_level, gap.missing_skills[:3])
+            gap = GapAnalyser(provider).analyse(resume, job_description)
+            log.info("Stage 2 done: match=%.0f%% post=%.0f%% role=%s missing=%s",
+                     gap.overall_match_pct, gap.post_tailoring_pct, gap.role_level, gap.missing_skills[:3])
             send({
                 "type": "stage_done", "stage": 2,
                 "gap": {
-                    "match_pct": gap.overall_match_pct,
-                    "role_level": gap.role_level,
-                    "matched": gap.matched_skills,
-                    "missing": gap.missing_skills,
-                    "jd_keywords": gap.jd_keywords,
-                    "summary_guidance": gap.summary_guidance,
+                    "match_pct":          gap.overall_match_pct,
+                    "post_tailoring_pct": gap.post_tailoring_pct,
+                    "role_level":         gap.role_level,
+                    "matched":            gap.matched_skills,
+                    "missing":            gap.missing_skills,
+                    "transferable":       gap.transferable_skills,
+                    "jd_keywords":        gap.jd_keywords,
+                    "summary_guidance":   gap.summary_guidance,
+                    "boost_actions": [
+                        {"action": b.action, "item": b.item,
+                         "rationale": b.rationale, "estimated_gain": b.estimated_gain}
+                        for b in gap.boost_actions
+                    ],
                 },
             })
 
@@ -144,7 +132,7 @@ async def stream_pipeline(
                 log.info("  stream_section start: id=%s", section_id)
                 raw_parts = []
 
-                for chunk in deepseek_provider.stream_complete(
+                for chunk in provider.stream_complete(
                     system=CONTENT_PROMPT, user=user_msg,
                     schema=None, max_tokens=max_tokens, temperature=0.3,
                 ):
@@ -173,7 +161,7 @@ async def stream_pipeline(
 
             def parse_bullets(raw: str) -> list[str]:
                 try:
-                    return deepseek_provider.parse_json_response(raw).get("bullets", [])
+                    return provider.parse_json_response(raw).get("bullets", [])
                 except ValueError:
                     return [l.strip(" -•") for l in raw.splitlines() if l.strip(" -•")]
 
@@ -197,7 +185,7 @@ async def stream_pipeline(
             )
             raw = stream_section("summary", summary_msg, {"summary": ""}, max_tokens=3000)
             try:
-                summary_text = deepseek_provider.parse_json_response(raw).get("summary", raw.strip())
+                summary_text = provider.parse_json_response(raw).get("summary", raw.strip())
             except ValueError:
                 summary_text = raw.strip().strip('"')
             send({"type": "section_done", "id": "summary", "kind": "summary",
@@ -294,6 +282,7 @@ async def stream_pipeline(
 class ExportBody(BaseModel):
     resume: dict
     content: dict
+    template: str = "classic"
 
 
 @app.post("/api/export/{fmt}")
@@ -322,7 +311,7 @@ async def export_resume(fmt: str, body: ExportBody):
             engine.export_docx(resume, approved, out_path)
             media = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         else:
-            engine.export_pdf(resume, approved, out_path)
+            engine.export_pdf(resume, approved, out_path, template=body.template)
             media = "application/pdf"
         return FileResponse(out_path, media_type=media,
                             filename=f"tailored_resume.{fmt}",

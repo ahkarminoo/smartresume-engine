@@ -12,28 +12,32 @@ def run(
     resume: Path = typer.Argument(..., help="Path to your resume (.pdf, .docx, or .txt)"),
     job: Path = typer.Argument(..., help="Path to job description (.txt)"),
     provider: str = typer.Option("ollama", help="Model provider: ollama | openai | anthropic"),
-    analyse_model: str = typer.Option("qwen2.5:1.5b", help="Model for gap analysis"),
-    build_model: str = typer.Option("deepseek-r1:1.5b", help="Model for content generation"),
+    model: str = typer.Option("qwen2.5:7b", help="Model name (single model for all stages)"),
     review: bool = typer.Option(False, "--review", help="Interactively review each section"),
-    output_format: str = typer.Option("docx", help="Output format: pdf | docx | both"),
+    output_format: str = typer.Option("both", help="Output format: pdf | docx | both"),
     output_dir: Path = typer.Option(Path("./output"), help="Output directory"),
     output_name: str = typer.Option("tailored_resume", help="Output filename (no extension)"),
+    template: str = typer.Option("classic", help="Resume PDF template: classic | modern | minimal"),
+    cover_letter: bool = typer.Option(False, "--cover-letter", help="Also generate a tailored cover letter"),
 ):
     """
     Tailor your resume to a specific job description using local or cloud AI.
 
     Examples:
         smartresume resume.pdf jd.txt
-        smartresume resume.pdf jd.txt --provider openai --analyse-model gpt-4o-mini
-        smartresume resume.pdf jd.txt --review --output-format both
+        smartresume resume.pdf jd.txt --model qwen2.5:14b
+        smartresume resume.pdf jd.txt --provider openai --model gpt-4o-mini
+        smartresume resume.pdf jd.txt --cover-letter --template modern
+        smartresume resume.pdf jd.txt --review --output-format pdf
     """
     config = PipelineConfig(
         provider=provider,
-        analyse_model=analyse_model,
-        build_model=build_model,
+        model=model,
         review_mode=review,
         output_format=output_format,
         output_dir=str(output_dir),
+        template=template,
+        cover_letter=cover_letter,
     )
     runner = PipelineRunner(config)
     runner.run(resume_path=resume, jd_path=job, output_name=output_name)
@@ -49,7 +53,8 @@ def providers():
     t.add_column("Provider")
     t.add_column("Setup")
     t.add_column("Example model")
-    t.add_row("ollama", "Install ollama.ai, run: ollama pull qwen2.5:1.5b", "qwen2.5:1.5b")
+    t.add_row("ollama", "ollama pull qwen2.5:7b", "qwen2.5:7b  (default)")
+    t.add_row("ollama", "ollama pull qwen2.5:14b  (better quality)", "qwen2.5:14b")
     t.add_row("openai", "Set OPENAI_API_KEY env var", "gpt-4o-mini")
     t.add_row("anthropic", "Set ANTHROPIC_API_KEY env var", "claude-haiku-4-5-20251001")
     c.print(t)

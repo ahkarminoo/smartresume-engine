@@ -83,24 +83,68 @@
   <!-- ── RESULTS (builds up as sections complete) ──────────── -->
   <section id="results-section" class="hidden">
 
-    <div id="match-banner" class="match-banner"></div>
+    <!-- Score comparison: original vs after AI -->
+    <div id="match-banner" class="match-banner hidden">
+      <div class="score-compare">
+        <div class="score-block">
+          <div class="score-block-label">Original CV</div>
+          <div class="score-num" id="score-original">—</div>
+          <div class="score-bar"><div class="score-fill" id="score-bar-original"></div></div>
+        </div>
+        <div class="score-arrow">→</div>
+        <div class="score-block">
+          <div class="score-block-label">After AI Tailoring</div>
+          <div class="score-num" id="live-score">—</div>
+          <div class="score-bar"><div class="score-fill" id="score-bar-live"></div></div>
+          <div class="score-note" id="live-score-note">projected</div>
+        </div>
+      </div>
+      <div class="score-meta">
+        <span class="chip chip-level" id="chip-level"></span>
+        <div id="score-missing-chips" class="match-chips"></div>
+      </div>
+    </div>
 
     <div id="gap-panel" class="gap-panel hidden"></div>
 
     <div id="results-body"></div>
 
     <div id="export-panel" class="export-panel hidden">
-      <div class="export-title">Ready to export</div>
+      <div class="export-title">Review complete</div>
       <div id="flag-warning" class="flag-warning hidden">
         ⚠️ &nbsp;<strong id="flag-count"></strong> bullet(s) flagged for possible hallucination.
         Resolve them above before exporting.
       </div>
       <div class="export-buttons">
         <button id="btn-docx" class="btn-export" onclick="exportResume('docx')">📄 &nbsp;Download DOCX</button>
-        <button id="btn-pdf"  class="btn-export btn-pdf-style" onclick="exportResume('pdf')">📕 &nbsp;Download PDF</button>
+        <button id="btn-builder" class="btn-export btn-builder-style">🎨 &nbsp;Open Resume Builder</button>
       </div>
+      <p class="export-hint">In the builder: drag sections to reorder, pick a theme, then print to PDF</p>
     </div>
 
+  </section>
+
+  <!-- ── CANVAS BUILDER ────────────────────────────────────── -->
+  <section id="canvas-section" class="hidden">
+    <div class="canvas-toolbar no-print">
+      <div class="canvas-left">
+        <span class="canvas-title">Resume Builder</span>
+        <span class="canvas-hint">Drag sections to reorder · click any text to edit</span>
+      </div>
+      <div class="canvas-right">
+        <div class="theme-pills">
+          <button class="theme-pill active" data-theme="classic">Classic</button>
+          <button class="theme-pill" data-theme="modern">Modern</button>
+          <button class="theme-pill" data-theme="minimal">Minimal</button>
+        </div>
+        <button class="btn-canvas-action" id="btn-canvas-print">🖨️ &nbsp;Print / Save PDF</button>
+        <button class="btn-canvas-action" id="btn-canvas-docx">📄 &nbsp;DOCX</button>
+        <button class="btn-canvas-close" id="btn-canvas-close">← Back to Edit</button>
+      </div>
+    </div>
+    <div class="canvas-scroll">
+      <div id="resume-canvas" class="resume-canvas cv-theme-classic"></div>
+    </div>
   </section>
 
 </main>
